@@ -118,7 +118,7 @@ export function createOverview(root, D) {
   if (o) {
     // the facts behind every chart, one small tile each: the number, what it counts, and how it is used
     root.querySelector(".ov-facts").innerHTML = [
-      [int(ev.users), "test users", "liked an restaurant in the test period"],
+      [int(ev.users), "test users", "liked a restaurant in the test period"],
       [int(o.sample_users), "sampled users", "training, validation and test"],
       [int(o.restaurants), "restaurants", `New York City, ${o.cuisine_groups} cuisine groups`],
       [`${d3.format(".1f")(o.reviews / 1e6)} M`, "reviews", `${int(o.reviews)} after cleaning`],

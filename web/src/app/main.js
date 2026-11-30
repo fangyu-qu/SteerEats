@@ -556,7 +556,7 @@ function sheetBody() {
       ${two && r.pool.ids.length ? `<h3>Who gains, who gives up</h3><p>The same pool and settings under each way of combining you. A number is how well the place suits that person.</p>
         ${strategyBlock("fair", "Fair to everyone", "Best on average, as long as nobody is left under the bar.")}
         ${strategyBlock("floor", "Nobody unhappy", "The less happy person decides.")}` : ""}
-      <p class="soft">In our offline test of 1,000 simulated groups of three, “nobody unhappy” raised the least happy member’s number by 0.05 and cost the average member a little accuracy. The <a href="lab.html">Lab</a> has the full comparison.</p>`];
+      <p class="soft">In our offline test of 1,000 simulated groups of three, “nobody unhappy” raised the least happy member’s number by 0.05 and cut the average member’s accuracy by about half (NDCG@10 from 0.0175 to 0.0080). The <a href="lab.html">Lab</a> has the full comparison.</p>`];
   }
   return null;
 }
