@@ -447,6 +447,12 @@ changed together in one line (`top_k` now stops at the pool size); the replay ch
   "Fair to everyone" (average without misery, bar 0.40) or "Nobody unhappy" (least misery) with
   `web/src/group.js`; variety by MMR on the group score. "Closer", "Less mainstream" and "More variety" are
   outcomes of the list, and the solver finds the smallest weights that reach them.
+- **A start set by hand turns "Closer" on** (`web/src/app/main.js`, `followKm`). The model's score is built for the
+  taste's usual area, so with "Closer" off the list is the same wherever the start is. When a person drops a pin,
+  chooses a neighbourhood or shares their location, the app picks the mildest "Closer" step (4, 2 or 1 km) that the
+  list does not meet already and can reach, says so above the list, and offers "Any distance" to undo it. The pool
+  is still each taste's 200 candidates, so a start far from the taste's usual area has few places near it, and the
+  line above the list then gives the distance the list does reach.
 - **Say it.** The sentence box uses the same `/api/parse` and `web/src/nl.js` as the Explorer: chips to confirm,
   then targets and filters. Without the API, keyword rules read it.
 - **What is not there yet.** Rooms across phones, a third to fifth person (their avatars are not made),
