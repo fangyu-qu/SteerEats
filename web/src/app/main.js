@@ -38,6 +38,7 @@ const state = {
   strategy: "fair", w_h: 1, targets: { ...NO_TARGETS }, filters: { ...emptyFilters(), min_rating: null },
   selected: null, picked: null, sheet: null, view: "list", pinning: null, draft: null, saying: false, hot: null, menu: null,
   open: {}, compareWith: null, gps: {}, r: null,
+  kmBy: null,   // who set "Closer": null nobody, "start" a moved start (followStarts), "hand" the person, "declined" the person chose "Any distance" with a start moved
 };
 const root = document.getElementById("app");
 const $ = (id) => document.getElementById(id);
@@ -87,6 +88,36 @@ async function boot() {
 const isMine = (m) => m.source === "mine";
 const active = () => state.members.slice(0, state.two ? 2 : 1);
 const liveReady = () => state.api?.live === "ready";
+// A start set by hand makes distance count. The model's score is built for the taste's usual area, so with
+// "Closer" off the list is the same wherever the start is, and a person who drops a pin expects the list to follow
+// it. So a start that is a pin, a chosen neighbourhood or a shared location turns "Closer" on, and going back to the
+// usual areas turns it off again. Which step of "Closer" is worked out for the starts as they are now (followKm).
+// A "Closer" the person set themselves is never touched, and choosing "Any distance" while a start is set by hand is
+// respected until the starts are back to usual.
+// Only the setting is chosen here: the list is still the engine's (engine.js = src/app_engine.py).
+const FOLLOW_STEPS = [4, 2, 1];   // the steps of the "Closer" menu, mildest first
+const FOLLOW_KM = FOLLOW_STEPS[0];
+// The step for a start set by hand: the mildest one that the list does not meet already, so that the list moves
+// towards the start. When that step cannot be reached, the milder one before it is kept (the list is that close
+// already) rather than pushing distance to its limit for a wish nobody made; only the mildest step is kept when
+// out of reach, so a start far from every place still gets the nearest ones, and the status line says so.
+function followKm(members, pre, strategy) {
+  const at = (km) => solve(members, pre, { ...state.targets, km }, state.w_h, strategy);
+  const plain = at(null).outcomes.km;
+  const n = FOLLOW_STEPS.findIndex((km) => plain > km);
+  if (n < 0) return FOLLOW_STEPS[FOLLOW_STEPS.length - 1];
+  return n === 0 || at(FOLLOW_STEPS[n]).met.km ? FOLLOW_STEPS[n] : FOLLOW_STEPS[n - 1];
+}
+const movedStart = (m) => m.start?.how === "pin" || m.start?.how === "nta" || (m.start?.how === "gps" && !!m.start.fix);
+const anyMoved = () => (D.applied ? listMembers() : active()).some(movedStart);
+function followStarts() {
+  const moved = anyMoved();
+  if (moved && state.targets.km == null && state.kmBy !== "declined") { state.targets.km = FOLLOW_KM; state.kmBy = "start"; }
+  if (!moved && state.kmBy === "start") state.targets.km = null;
+  if (!moved && (state.kmBy === "start" || state.kmBy === "declined")) state.kmBy = null;
+}
+// the person sets "Closer" themselves (its menu, a sentence, or "Clear filters")
+function setKm(v) { state.targets.km = v; state.kmBy = v != null ? "hand" : anyMoved() ? "declined" : null; }
 const partyKey = () => active().map((m) => (isMine(m) ? `mine:${m.liked.map((x) => x.id).join(",")}` : m.profileId)).join("|");
 const shortOf = (m) => active().find((x) => isMine(x) && x.liked.length < MIN_LIKED && (!m || x === m));
 const areaOf = (lat, lon, fallback) => D.areas.find((a) => d3.geoContains(a.f, [lon, lat]))?.name.split("-")[0] ?? fallback;
@@ -184,6 +215,7 @@ function compute() {
   const pool = buildPool(D.places, D.index.cuisine_names, members, state.filters);
   const pre = prepare(D.places, D.index.dist_cap_km, members, pool.ids);
   const strategy = members.length === 1 ? STRATEGY.solo : STRATEGY[state.strategy];
+  if (state.kmBy === "start" && pool.ids.length) state.targets.km = followKm(members, pre, strategy);
   const res = pool.ids.length ? solve(members, pre, state.targets, state.w_h, strategy) : null;
   const base0 = pool.ids.length ? memberScores(members, pre, { w_h: 1, alpha: 0, beta: 0 }).map((x) => x.s0) : [];
   const items = !res ? [] : res.top.map((j, n) => {
@@ -337,6 +369,7 @@ function mount() {
 let map = null;
 
 function update() {
+  followStarts();
   compute();
   writeHash();
   const r = state.r, two = r.members.length === 2;
@@ -419,13 +452,15 @@ function renderStatus() {
   const who = r.members.length === 2 ? "whoever travels farther" : "you";
   if (r.res && r.items.length) {
     const o = r.res.outcomes, met = r.res.met;
-    if (t.km != null) rows.push([met.km, met.km ? `Closer: this list averages ${o.km.toFixed(1)} km for ${who} (asked for ${t.km} km).` : `Asked for ${t.km} km, but the closest this list gets is ${o.km.toFixed(1)} km on average for ${who}.`]);
+    if (t.km != null && state.kmBy === "start") rows.push([met.km, (met.km ? `You set a start point, so the list stays near it: ${o.km.toFixed(1)} km on average for ${who} (within ${t.km} km).` : `You set a start point, so the list aims for ${t.km} km, but it averages ${o.km.toFixed(1)} km for ${who}.`),
+      `<button type="button" data-act="set" data-arg="km:">Any distance</button>`]);
+    else if (t.km != null) rows.push([met.km, met.km ? `Closer: this list averages ${o.km.toFixed(1)} km for ${who} (asked for ${t.km} km).` : `Asked for ${t.km} km, but this list averages ${o.km.toFixed(1)} km for ${who}.`]);
     if (t.popularity != null) rows.push([met.popularity, met.popularity ? `Less mainstream: the list sits at ${Math.round(o.popularity * 100)} of 100 for popularity among your places.` : `Asked for less mainstream places; this list still sits at ${Math.round(o.popularity * 100)} of 100 for popularity.`]);
     if (t.cuisines != null) rows.push([met.cuisines, met.cuisines ? `Variety: ${plural(o.cuisines, "kind")} of food in the list.` : `Asked for ${t.cuisines} kinds of food; this list reaches ${o.cuisines}.`]);
   }
   const tags = nlChips({ ...emptySlots(), ...f }).filter((c) => c.kind === "filter" && !["price_max", "needs:vegetarian_options", "needs:halal"].includes(c.key));
   if (state.w_h !== 1) tags.push({ key: "history", text: state.w_h === 0 ? "Something new" : "Half usual, half new" });
-  swap($("status"), (state.notice ? `<p class="warn">${esc(state.notice)}</p>` : "") + (rows.length ? `<ul>${rows.map(([ok, text]) => `<li class="${ok ? "" : "miss"}">${ok ? "" : "<b>Not reached.</b> "}${text}</li>`).join("")}</ul>` : "")
+  swap($("status"), (state.notice ? `<p class="warn">${esc(state.notice)}</p>` : "") + (rows.length ? `<ul>${rows.map(([ok, text, button]) => `<li class="${[ok ? "" : "miss", button ? "auto" : ""].filter(Boolean).join(" ")}"><span>${ok ? "" : "<b>Not reached.</b> "}${text}</span>${button ?? ""}</li>`).join("")}</ul>` : "")
     + (tags.length ? `<ul>${tags.map((c) => `<li class="tag">${esc(c.text)}<button type="button" data-act="unfilter" data-arg="${esc(c.key)}" aria-label="Remove ${esc(c.text)}">Remove</button></li>`).join("")}</ul>` : ""));
 }
 
@@ -511,7 +546,7 @@ function sheetBody() {
   const r = state.r, ix = D.index;
   if (state.sheet === "party") return ["Who is eating?", `${peopleHTML()}
     <div class="acts"><button type="button" class="btn herb" data-act="closeSheet">Show our table</button></div>
-    <p class="soft">To start from an exact spot, close this and use “Move” on the map.</p>`];
+    <p class="soft">To start from an exact spot, close this and drag your picture on the map. A start you move turns “Closer” on, so the list follows it.</p>`];
   if (state.sheet === "data") {
     const k = ix.rankers, nd = (name) => k[name].ndcg.mean.toFixed(4);
     return ["About the data", `
@@ -548,7 +583,7 @@ function sheetBody() {
       <ol class="steps">
         <li><b>A pool of places.</b> ${two ? `Your two tastes bring ${r.pool.union} places together` : `Your taste brings ${r.pool.union} places`}: each taste’s 200 candidates from the first stage of the recommender.${r.members.some(isMine) ? " A taste built from places you picked is scored as a reviewer who liked exactly those places. The picked places are left out of that person’s own candidates; one can still come in through the other person’s." : ""}${r.pool.ids.length < r.pool.union ? ` Your filters keep ${r.pool.ids.length} of them.` : ""}</li>
         <li><b>A score per person.</b> For every place the ranking model estimates how well it fits that person’s past visits. The score is built for the taste’s usual area; your start point changes the distances, not the taste.</li>
-        <li><b>Your settings.</b> “Closer” takes points off for distance from each person’s own start; “Less mainstream” takes points off for popularity.${set ? ` Right now: distance weight ${th.alpha.toFixed(2)}, popularity weight ${th.beta.toFixed(2)}, variety ${(th.lam * 2).toFixed(2)}, past visits ${Math.round(th.w_h * 100)}%. The app uses the smallest weights that reach what you asked for, and its largest ones when a wish cannot be reached.` : " None is on right now."}</li>
+        <li><b>Your settings.</b> “Closer” takes points off for distance from each person’s own start; “Less mainstream” takes points off for popularity. Setting a start yourself (a pin, a neighborhood or your location) turns “Closer” on, at the mildest of its steps that brings the list nearer, because without it the list would be the same wherever you start; “Any distance” turns it off.${set ? ` Right now: distance weight ${th.alpha.toFixed(2)}, popularity weight ${th.beta.toFixed(2)}, variety ${(th.lam * 2).toFixed(2)}, past visits ${Math.round(th.w_h * 100)}%. The app uses the smallest weights that reach what you asked for, and its largest ones when a wish cannot be reached.` : " None is on right now."}</li>
         <li><b>“Suits you”, from 0 to 1.</b> Each person’s scores are stretched over the pool: 1 is that person’s best place, 0 the worst.</li>
         ${two ? `<li><b>Combining you.</b> “Fair to everyone” takes the average of your two numbers and skips any place where one of you is under ${TAU.toFixed(2)}. “Nobody unhappy” ranks by the lower of your two numbers.</li>` : ""}
         <li><b>Variety, if you asked.</b> The list is re-ordered so the same kind of food and the same neighborhood repeat less.</li>
@@ -583,7 +618,7 @@ const refresh = () => {
 };
 
 // ------------------------------------------------------------------------------------------------ actions
-const clearAll = () => { state.filters = { ...emptyFilters(), min_rating: null }; state.targets = { ...NO_TARGETS }; state.w_h = 1; };
+const clearAll = () => { state.filters = { ...emptyFilters(), min_rating: null }; state.targets = { ...NO_TARGETS }; state.w_h = 1; setKm(null); };
 
 async function onAct(act, arg, el) {
   const f = state.filters;
@@ -628,7 +663,7 @@ async function onAct(act, arg, el) {
   if (state.screen === "start") return;
   if (act === "set") {
     const [id, raw] = arg.split(":"), v = raw === "" ? null : +raw;
-    if (id === "price_max") f.price_max = v; else state.targets[id] = v;
+    if (id === "price_max") f.price_max = v; else if (id === "km") setKm(v); else state.targets[id] = v;
     if (f.price_max != null && f.price_min != null && f.price_min > f.price_max) f.price_min = null;
     state.menu = null;
   }
@@ -649,7 +684,7 @@ async function onAct(act, arg, el) {
   if (act === "say-discard") state.draft = null;
   if (act === "say-apply" && state.draft) {
     const s = state.draft.slots;
-    if (s.max_km != null) state.targets.km = s.max_km;
+    if (s.max_km != null) setKm(s.max_km);
     if (s.popularity) state.targets.popularity = POPULARITY[s.popularity];
     if (s.variety) state.targets.cuisines = VARIETY[s.variety];
     if (s.history) state.w_h = HISTORY[s.history];
