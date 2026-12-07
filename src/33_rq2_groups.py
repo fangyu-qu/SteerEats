@@ -18,7 +18,12 @@ misery" how many pool items pass the threshold. Sensitivity: thresholds 0.30 and
 as rank percentile instead of min-max. Intervals are bootstrap over groups; strategy differences are
 paired within groups.
 
-Outputs: outputs/rq2/RQ2.md, rq2_summary.csv, rq2_differences.csv; web/public/data/rq2.json
+Blend: between "average" and "least misery" lies group score = (1 - w) * mean + w * lowest. The weight w
+is swept from 0 to 1 in steps of 0.1 on the same groups (min-max satisfaction), so the cost of each step
+towards the lowest member is measured, not assumed. w = 0 and w = 1 must reproduce the two rules exactly;
+the script stops if they do not. The blend has its own bootstrap stream, so the numbers above it are unchanged.
+
+Outputs: outputs/rq2/RQ2.md, rq2_summary.csv, rq2_differences.csv, rq2_blend.csv; web/public/data/rq2.json
 Run: .venv/bin/python src/33_rq2_groups.py            # --groups 1000 per kind
 """
 import argparse
@@ -34,13 +39,14 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
 from common import OUTPUTS, ROOT, SEED, TEST_START
-from group import STRATEGIES, STRATEGY_LABEL, TAU, group_score, rank_pool, satisfaction
+from group import BLEND, STRATEGIES, STRATEGY_LABEL, TAU, group_score, rank_pool, satisfaction
 from models import logistic_scorer
 from ranker_core import Data, Snapshot, candidates, eligible, haversine_km, metrics
 
 OUT = OUTPUTS / "rq2"
 MODELS_DIR = OUTPUTS / "rankers_two_stage"
 KINDS = ("similar", "random", "diverse")
+BLEND_WEIGHTS = [k / 10 for k in range(11)]             # weight on the lowest member
 METRICS = ["min_sat", "sat_gap", "max_km", "km_gap", "ndcg_mean", "ndcg_worst"]
 METRIC_LABEL = {"min_sat": "Worst-off member's satisfaction", "sat_gap": "Satisfaction gap (best minus worst member)",
                 "max_km": "Longest trip (km)", "km_gap": "Travel gap (km)",
@@ -115,7 +121,18 @@ def main():
     variants = [(st, TAU, "minmax") for st in STRATEGIES]
     variants += [("average_without_misery", 0.30, "minmax"), ("average_without_misery", 0.50, "minmax")]
     variants += [(st, TAU, "percentile") for st in STRATEGIES]
-    rows = []
+    rows, blend_rows = [], []
+
+    def measured(top, sat, km, pool, rels):
+        if not len(top):
+            return dict(min_sat=np.nan, sat_gap=np.nan, max_km=np.nan, km_gap=np.nan, ndcg_mean=0.0, ndcg_worst=0.0)
+        nd = [metrics(pool[top].tolist(), r)[1] for r in rels]
+        return dict(min_sat=float(sat[:, top].min(axis=0).mean()),
+                    sat_gap=float((sat[:, top].max(axis=0) - sat[:, top].min(axis=0)).mean()),
+                    max_km=float(km[:, top].max(axis=0).mean()),
+                    km_gap=float((km[:, top].max(axis=0) - km[:, top].min(axis=0)).mean()),
+                    ndcg_mean=float(np.mean(nd)), ndcg_worst=float(np.min(nd)))
+
     for kind in KINDS:
         for gi, trio in enumerate(groups[kind]):
             mem = [member(int(j)) for j in trio]
@@ -139,16 +156,14 @@ def main():
                     row = dict(kind=kind, group=gi, model=model, strategy=strategy, tau=tau, how=how, pool=len(pool),
                                feasible=int(feasible.sum()), listed=len(top), cuisine_cosine=cos,
                                own_ndcg_mean=float(np.mean(own)), own_ndcg_worst=float(np.min(own)))
-                    if len(top):
-                        nd = [metrics(pool[top].tolist(), r)[1] for r in rels]
-                        row |= dict(min_sat=float(sat[:, top].min(axis=0).mean()),
-                                    sat_gap=float((sat[:, top].max(axis=0) - sat[:, top].min(axis=0)).mean()),
-                                    max_km=float(km[:, top].max(axis=0).mean()),
-                                    km_gap=float((km[:, top].max(axis=0) - km[:, top].min(axis=0)).mean()),
-                                    ndcg_mean=float(np.mean(nd)), ndcg_worst=float(np.min(nd)))
-                    else:
-                        row |= dict(min_sat=np.nan, sat_gap=np.nan, max_km=np.nan, km_gap=np.nan, ndcg_mean=0.0, ndcg_worst=0.0)
+                    row |= measured(top, sat, km, pool, rels)
                     rows.append(row)
+                sat = sats["minmax"]
+                for w in BLEND_WEIGHTS:
+                    score, feasible = group_score(sat, BLEND, w=w)
+                    top = rank_pool(score, feasible, pool)[:10]
+                    blend_rows.append(dict(kind=kind, group=gi, model=model, w=w, listed=len(top))
+                                      | measured(top, sat, km, pool, rels))
             if gi % 250 == 0:
                 print(f"  {kind}: {gi}/{args.groups} ({time.time() - t0:.0f}s)", flush=True)
     df = pd.DataFrame(rows)
@@ -180,6 +195,31 @@ def main():
                                   groups=int(np.isfinite(d).sum())))
     diffs = pd.DataFrame(diffs)
     diffs.to_csv(OUT / "rq2_differences.csv", index=False)
+
+    # Blend: the weight on the lowest member, swept. Its own bootstrap stream, so nothing above moves.
+    bl = pd.DataFrame(blend_rows)
+    bl.to_parquet(ROOT / "data" / "clean" / "rq2" / "blend.parquet", index=False)
+    ends = {0.0: "average", 1.0: "least_misery"}
+    for w, st in ends.items():                               # the two ends must be the two rules, exactly
+        a = bl[bl.w == w].set_index(["kind", "model", "group"])[METRICS]
+        b = main_df[main_df.strategy == st].set_index(["kind", "model", "group"])[METRICS].loc[a.index]
+        if not np.array_equal(a.to_numpy(), b.to_numpy(), equal_nan=True):
+            raise SystemExit(f"blend with w = {w} does not reproduce '{st}'")
+    wrng = np.random.default_rng(SEED + 1)
+    BM = ["min_sat", "ndcg_mean", "ndcg_worst", "max_km"]
+    blend = []
+    for (kind, model), g in bl.groupby(["kind", "model"], sort=False):
+        base = g[g.w == 0.0].set_index("group")
+        for w in BLEND_WEIGHTS:
+            part = g[g.w == w].set_index("group").loc[base.index]
+            rec = dict(kind=kind, model=model, w=w, groups=len(part))
+            for m in BM:
+                rec[m], rec[m + "_lo"], rec[m + "_hi"] = boot(part[m], wrng)
+            for m in ("min_sat", "ndcg_mean"):               # paired with w = 0 ("average") in the same groups
+                rec[m + "_diff"], rec[m + "_diff_lo"], rec[m + "_diff_hi"] = boot((part[m] - base[m]).to_numpy(), wrng)
+            blend.append(rec)
+    blend = pd.DataFrame(blend)
+    blend.to_csv(OUT / "rq2_blend.csv", index=False)
 
     def cell(r, m, digits=3):
         return f"{r[m]:.{digits}f} [{r[m + '_lo']:.{digits}f}, {r[m + '_hi']:.{digits}f}]"
@@ -223,14 +263,31 @@ def main():
     pc = summ[summ.how == "percentile"]
     L += [f"| {r.model} | {r.kind} | {STRATEGY_LABEL[r.strategy]} | {r.min_sat:.3f} | {r.ndcg_mean:.4f} | {r.ndcg_worst:.4f} | {r.share_ten:.1%} |"
           for r in pc.itertuples()]
-    L += ["", "Written by `src/33_rq2_groups.py`."]
+    L += ["", "## Blend: weighting the lowest member", "",
+          "Group score = (1 − w) × mean of the members' satisfaction + w × the lowest member's satisfaction. "
+          "w = 0 is \"Average\" and w = 1 is \"Least misery\" (checked: both ends reproduce those rules exactly on "
+          "every group). Same groups, min-max satisfaction, top 10. Changes are paired with w = 0 in the same groups; "
+          "brackets are 95% bootstrap intervals over groups.", ""]
+    for model in scorers:
+        for kind in KINDS:
+            part = blend[(blend.model == model) & (blend.kind == kind)]
+            L += [f"### {model}, {kind} groups", "",
+                  "| w | Worst-off satisfaction | Change from w = 0 | Member NDCG@10, mean | Change from w = 0 | "
+                  "Member NDCG@10, worst | Longest trip (km) |", "|---|---|---|---|---|---|---|"]
+            for _, r in part.iterrows():
+                L.append(f"| {r.w:.1f} | {cell(r, 'min_sat')} | {r.min_sat_diff:+.3f} [{r.min_sat_diff_lo:+.3f}, {r.min_sat_diff_hi:+.3f}] | "
+                         f"{cell(r, 'ndcg_mean', 4)} | {r.ndcg_mean_diff:+.4f} [{r.ndcg_mean_diff_lo:+.4f}, {r.ndcg_mean_diff_hi:+.4f}] | "
+                         f"{cell(r, 'ndcg_worst', 4)} | {cell(r, 'max_km', 2)} |")
+            L.append("")
+    L += ["Written by `src/33_rq2_groups.py`."]
     (OUT / "RQ2.md").write_text("\n".join(L) + "\n")
 
     web = dict(groups_per_kind=args.groups, users=len(users), tau=TAU, kinds=list(KINDS), models=list(scorers),
                strategies=[dict(id=k, label=v) for k, v in STRATEGY_LABEL.items()],
                metrics=[dict(id=k, label=v) for k, v in METRIC_LABEL.items()],
                summary=json.loads(summ.round(5).to_json(orient="records")),
-               differences=json.loads(diffs.round(5).to_json(orient="records")))
+               differences=json.loads(diffs.round(5).to_json(orient="records")),
+               blend=json.loads(blend.round(5).to_json(orient="records")))
     (ROOT / "web" / "public" / "data" / "rq2.json").write_text(json.dumps(web, separators=(",", ":")))
     print("\n".join(L[:40]))
     print(f"done in {time.time() - t0:.0f}s")

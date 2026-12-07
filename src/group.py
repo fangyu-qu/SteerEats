@@ -5,7 +5,7 @@ Inputs are plain arrays so the same arithmetic runs in the browser:
   ids[i]         a stable integer id per pool item, used only to break ties
 
 satisfaction()   turns each member's scores into [0, 1] over the pool
-group_score()    combines members with one of three strategies
+group_score()    combines members with one of three strategies, or with "blend", the family between two of them
 rank_pool()      orders the feasible items, best first, ties by id
 """
 import numpy as np
@@ -14,6 +14,9 @@ TAU = 0.40                      # misery threshold of "average without misery", 
 STRATEGIES = ("average", "least_misery", "average_without_misery")
 STRATEGY_LABEL = {"average": "Average", "least_misery": "Least misery",
                   "average_without_misery": "Average without misery"}
+BLEND = "blend"                 # (1 - w) * mean + w * lowest: w = 0 is "average", w = 1 is "least_misery".
+                                # Not one of STRATEGIES and no default w: the weight is swept in
+                                # src/33_rq2_groups.py, never guessed.
 
 
 def satisfaction(scores, how="minmax"):
@@ -45,8 +48,9 @@ def satisfaction(scores, how="minmax"):
     raise ValueError(how)
 
 
-def group_score(sat, strategy, tau=TAU, allowed=None):
-    """(score per item, feasible mask). `allowed` carries hard vetoes: an item any member vetoes is out."""
+def group_score(sat, strategy, tau=TAU, allowed=None, w=None):
+    """(score per item, feasible mask). `allowed` carries hard vetoes: an item any member vetoes is out.
+    `w` is the weight on the lowest member, in [0, 1], and is required by "blend" only."""
     sat = np.asarray(sat, dtype=float)
     feasible = np.ones(sat.shape[1], bool) if allowed is None else np.asarray(allowed, bool).copy()
     worst = sat.min(axis=0)
@@ -57,6 +61,10 @@ def group_score(sat, strategy, tau=TAU, allowed=None):
     elif strategy == "average_without_misery":
         score = sat.mean(axis=0)
         feasible &= worst >= tau
+    elif strategy == BLEND:
+        if w is None or not 0 <= w <= 1:
+            raise ValueError(f"blend needs a weight w in [0, 1], got {w!r}")
+        score = (1 - w) * sat.mean(axis=0) + w * worst
     else:
         raise ValueError(strategy)
     return score, feasible
@@ -69,8 +77,8 @@ def rank_pool(score, feasible, ids):
     return pos[np.lexsort((ids[pos], -np.asarray(score)[pos]))]
 
 
-def group_list(scores, ids, strategy, k=10, tau=TAU, how="minmax", allowed=None):
+def group_list(scores, ids, strategy, k=10, tau=TAU, how="minmax", allowed=None, w=None):
     sat = satisfaction(scores, how)
-    score, feasible = group_score(sat, strategy, tau, allowed)
+    score, feasible = group_score(sat, strategy, tau, allowed, w)
     order = rank_pool(score, feasible, ids)[:k]
     return order, sat, feasible

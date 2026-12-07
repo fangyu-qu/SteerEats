@@ -372,6 +372,11 @@ Reports: `outputs/rq2/RQ2.md`, `outputs/cold_start/COLD_START.md`, `outputs/retr
 
 - **Group engine** (`src/group.py`, mirrored by `web/src/group.js`): member satisfaction is the member's score,
   min-max over the pool; strategies are average, least misery, and average without misery (threshold 0.40).
+  Between the first two there is also `blend`, group score = (1 − w) × mean + w × lowest, with no default weight:
+  `src/33_rq2_groups.py` sweeps w from 0 to 1 on the same groups (`outputs/rq2/rq2_blend.csv`, the lower charts of
+  the Lab's group card). With LambdaRank in random groups the lowest member's satisfaction rises at every step
+  (0.539 at w = 0, 0.566 at 0.4, 0.587 at 1) and member NDCG@10 falls (0.0175, 0.0143, 0.0080); the paired fall
+  has a 95% interval clear of zero from w = 0.3. The app does not use the blend.
 - **Text features (RQ3)** use only review text from before 2018-07-01, the earliest training cutoff, so the
   same text is safe for every window (`tests/check_time_safety.py` checks it). Seed 42 with the base features
   reproduces step 15 exactly. The LLM aspect features (`src/35`, `claude-haiku-5-5`, one message batch; needs
