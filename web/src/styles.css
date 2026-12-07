@@ -941,6 +941,18 @@ body[data-tab="analysis"] .layout { grid-template-columns: minmax(0, 1fr); }
 .ov-pair figcaption { font-size: 15px; color: var(--ink-2); margin-bottom: 6px; }
 .ov-pair figcaption b { display: block; color: var(--ink); font-size: 17px; }
 .ov-group { font-size: 15px; font-weight: 700; fill: var(--ink); }
+/* the weight sweep under the group rules: a quantity along w, so one teal line; its two ends wear the rules' colours */
+.ov-sweep { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }
+.ov-sweep h3 { margin: 0 0 6px; font-size: 20px; font-weight: 700; color: var(--ink); }
+.ov-sweep .ov-para { display: block; margin: 0 0 14px; max-width: 110ch; font-size: 18px; line-height: 1.5; color: var(--ink-2); }
+.ov-pair.ov-pair-even { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ov-sweep-band { fill: var(--seq-hi); opacity: 0.16; }
+.ov-sweep-line { fill: none; stroke: var(--seq-hi); stroke-width: 2; }
+.ov-sweep-dot { fill: var(--panel); stroke: var(--seq-hi); stroke-width: 2; }
+.ov-sweep-pt .ov-hit { fill: transparent; stroke: none; }
+.ov-sweep-end { fill: var(--ink); font-size: 15px; font-weight: 600; paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+.ov-sweep-note { fill: var(--ink-2); font-size: 13px; }
+.ov-aside .ov-aside-more { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 /* a card with a highlighted box in its top right corner: the title, the lead and the controls keep the left column,
    the box sits beside them, the chart and everything after it span the card (one column on a narrow screen) */
 .ov-panel.has-aside { grid-template-columns: minmax(0, 1fr) minmax(0, 500px); grid-template-rows: auto auto 1fr; column-gap: 32px; }   /* when the box is the taller side, the slack goes under the controls, not between the title and the lead */

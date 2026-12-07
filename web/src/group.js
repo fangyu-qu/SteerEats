@@ -2,6 +2,9 @@
 export const TAU = 0.4; // misery threshold of "average without misery", fixed in advance
 export const STRATEGIES = ["average", "least_misery", "average_without_misery"];
 export const STRATEGY_LABEL = { average: "Average", least_misery: "Least misery", average_without_misery: "Average without misery" };
+// (1 - w) * mean + w * lowest: w = 0 is "average", w = 1 is "least_misery". Not one of STRATEGIES and no default w:
+// the weight is swept in src/33_rq2_groups.py, never guessed.
+export const BLEND = "blend";
 
 // scores[m][i]: member m's (steered) score for pool item i. Returns satisfaction in [0, 1] per member and item.
 export function satisfaction(scores, how = "minmax") {
@@ -32,8 +35,10 @@ export function satisfaction(scores, how = "minmax") {
   throw new Error(`unknown satisfaction: ${how}`);
 }
 
-// allowed carries hard vetoes: an item any member vetoes is out.
-export function groupScore(sat, strategy, tau = TAU, allowed = null) {
+// allowed carries hard vetoes: an item any member vetoes is out. w is the weight on the lowest member, in [0, 1],
+// and is required by "blend" only.
+export function groupScore(sat, strategy, tau = TAU, allowed = null, w = null) {
+  if (strategy === BLEND && !(typeof w === "number" && w >= 0 && w <= 1)) throw new Error(`blend needs a weight w in [0, 1], got ${w}`);
   const n = sat[0].length, m = sat.length;
   const feasible = allowed ? allowed.map(Boolean) : new Array(n).fill(true);
   const score = new Array(n);
@@ -43,6 +48,7 @@ export function groupScore(sat, strategy, tau = TAU, allowed = null) {
     if (strategy === "average") score[i] = sum / m;
     else if (strategy === "least_misery") score[i] = worst;
     else if (strategy === "average_without_misery") { score[i] = sum / m; if (!(worst >= tau)) feasible[i] = false; }
+    else if (strategy === BLEND) score[i] = (1 - w) * (sum / m) + w * worst;
     else throw new Error(`unknown strategy: ${strategy}`);
   }
   return { score, feasible };
@@ -55,8 +61,8 @@ export function rankPool(score, feasible, ids) {
   return pos.sort((a, b) => score[b] - score[a] || ids[a] - ids[b]);
 }
 
-export function groupList(scores, ids, strategy, { k = 10, tau = TAU, how = "minmax", allowed = null } = {}) {
+export function groupList(scores, ids, strategy, { k = 10, tau = TAU, how = "minmax", allowed = null, w = null } = {}) {
   const sat = satisfaction(scores, how);
-  const { score, feasible } = groupScore(sat, strategy, tau, allowed);
+  const { score, feasible } = groupScore(sat, strategy, tau, allowed, w);
   return { order: rankPool(score, feasible, ids).slice(0, k), sat, score, feasible };
 }

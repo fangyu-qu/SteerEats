@@ -9,9 +9,10 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from group import STRATEGIES, group_score, rank_pool, satisfaction
+from group import BLEND, STRATEGIES, group_score, rank_pool, satisfaction
 
 rng = np.random.default_rng(7)
+wrng = np.random.default_rng(8)                          # blend weights; a stream of its own, so the older cases stay as they were
 cases = []
 for c in range(120):
     m, n = int(rng.integers(2, 6)), int(rng.integers(1, 61))
@@ -23,6 +24,7 @@ for c in range(120):
     ids = rng.permutation(10 * n)[:n]
     allowed = (rng.random(n) > 0.2) if c % 4 == 0 else None
     tau = float(rng.choice([0.3, 0.4, 0.5]))
+    w = float(wrng.choice([0.0, 0.1, 0.25, 0.4, 0.5, 0.7, 0.9, 1.0]))
     out = {}
     for how in ("minmax", "percentile"):
         sat = satisfaction(scores, how)
@@ -31,7 +33,13 @@ for c in range(120):
             order = rank_pool(score, feasible, ids)[:10]
             out[f"{how}|{st}"] = dict(order=[int(i) for i in order], score=[float(v) for v in score],
                                       feasible=[bool(v) for v in feasible])
-    cases.append(dict(scores=scores.tolist(), ids=[int(i) for i in ids], tau=tau,
+        score, feasible = group_score(sat, BLEND, tau, allowed, w)
+        order = rank_pool(score, feasible, ids)[:10]
+        out[f"{how}|{BLEND}"] = dict(order=[int(i) for i in order], score=[float(v) for v in score],
+                                     feasible=[bool(v) for v in feasible])
+        if w in (0.0, 1.0):                               # the two ends are the two rules
+            assert out[f"{how}|{BLEND}"] == out[f"{how}|{'average' if w == 0 else 'least_misery'}"]
+    cases.append(dict(scores=scores.tolist(), ids=[int(i) for i in ids], tau=tau, w=w,
                       allowed=None if allowed is None else [bool(v) for v in allowed], expected=out))
 path = Path(__file__).with_name("group_expected.json")
 if "--write" in sys.argv:

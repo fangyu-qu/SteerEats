@@ -241,7 +241,8 @@ export function createOverview(root, D) {
       aside.innerHTML = `<h3>How a group’s list is ranked</h3>
         <p><span class="ov-f">satisfaction = (score − lowest) ÷ (highest − lowest)</span> for each member, over the places any member could be shown: 0 for that member’s lowest-scoring place, 1 for the highest.</p>
         <ul>${G.strategies.map((st, k) => `<li><svg viewBox="-9 -9 18 18" aria-hidden="true"><circle r="6" fill="${SERIES[k].fill}" stroke="var(--ink)" stroke-width="1.5"/></svg><span><b>${esc(st.label)}</b><span class="ov-f">${formula[st.id] ?? ""}</span></span></li>`).join("")}</ul>
-        <p>The list is the 10 places with the highest group score.</p>`;
+        <p>The list is the 10 places with the highest group score.</p>${G.blend ? `
+        <p class="ov-aside-more"><b>Between the first two</b> (the lower charts): <span class="ov-f">group score = (1 − w) × <b>mean</b> + w × <b>lowest</b></span>. w = 0 is Average, w = 1 is Least misery.</p>` : ""}`;
       p.controls.innerHTML = `<div class="segmented" role="radiogroup" aria-label="Model">${G.models.map((m) =>
         `<button type="button" role="radio" data-m="${esc(m)}" aria-checked="${m === rq2.model}">${esc(m)}</button>`).join("")}</div>
         <ul class="ov-legend">${G.strategies.map((st, k) => `<li><svg viewBox="-9 -9 18 18" aria-hidden="true"><circle r="6" fill="${SERIES[k].fill}" stroke="var(--ink)" stroke-width="1.5"/></svg><span><b>${esc(st.label)}</b></span></li>`).join("")}</ul>`;
@@ -286,11 +287,58 @@ export function createOverview(root, D) {
         g.append("text").attr("class", "ov-val num").attr("x", width).attr("text-anchor", "end").attr("dy", "0.35em").text((r) => mm.fmt(r[mm.key]));
         hover(g, (r) => `<b>${r.name}</b>, ${r.kind} tastes<br>Least satisfied member's satisfaction ${f3(r.min_sat)} [${f3(r.min_sat_lo)}, ${f3(r.min_sat_hi)}]<br>Member NDCG@10 ${f4(r.ndcg_mean)} [${f4(r.ndcg_mean_lo)}, ${f4(r.ndcg_mean_hi)}]<br>Longest trip ${f1(r.max_km)} km`);
       });
+      // Between "Average" and "Least misery": the weight on the least satisfied member, swept (src/33_rq2_groups.py).
+      // The same two measures as above, now against the weight; random groups, the kind the sentence is about.
+      const sweep = (G.blend ?? []).filter((r) => r.model === rq2.model && r.kind === "random").sort((a, b) => a.w - b.w);
+      if (sweep.length) {
+        const first = sweep[0], last = sweep[sweep.length - 1], w1 = d3.format(".1f");
+        const clear = sweep.find((r) => r.w > 0 && r.ndcg_mean_diff_hi < 0);
+        const mid = sweep.find((r) => Math.abs(r.w - 0.4) < 1e-9);
+        const share = (r, key) => pct((r[key] - first[key]) / (last[key] - first[key]));
+        const fig = document.createElement("div");
+        fig.className = "ov-sweep";
+        fig.innerHTML = `<h3>Between Average and Least misery, every step costs some quality</h3>
+          <p class="ov-para">Here the group score mixes the two rules: weight w on the least satisfied member, 1 − w on the mean. ${esc(rq2.model)}, the same ${int(first.groups)} random groups; a point is the mean, the shading its 95% bootstrap interval. That member's satisfaction rises with every step of w.` +
+          (clear ? ` Member NDCG@10 is lower than with Average from w = <span class="num">${w1(clear.w)}</span> on (the 95% interval of the paired change excludes zero).` : ` The paired change in member NDCG@10 never has a 95% interval that excludes zero.`) +
+          (mid ? ` A 0.6 / 0.4 mix (w = 0.4) gets <span class="num">${share(mid, "min_sat")}</span> of the rise in satisfaction for <span class="num">${share(mid, "ndcg_mean")}</span> of the fall in NDCG@10.` : "") + `</p>
+          <div class="ov-pair${side ? " ov-pair-even" : ""}">${measures.map((mm, j) => `<figure><figcaption><b>${mm.head}</b></figcaption><div data-s="${j}"></div></figure>`).join("")}</div>`;
+        p.chart.appendChild(fig);
+        measures.forEach((mm, j) => {
+          const node = fig.querySelector(`[data-s="${j}"]`), width = Math.max(node.clientWidth, 260), h = 270;
+          const svg = d3.select(node).append("svg").attr("width", width).attr("height", h).attr("role", "img")
+            .attr("aria-label", `${mm.head} against the weight on the least satisfied member, from Average (w = 0) to Least misery (w = 1)`);
+          const title = svg.append("text").attr("class", "ov-axis-title").attr("text-anchor", "middle").text("w, weight on the least satisfied member");
+          if (title.node().getComputedTextLength() > width - 50) title.text("w, weight on the lowest");
+          const m = { top: 26, right: 20, bottom: 30 + (parseFloat(getComputedStyle(title.node()).fontSize) || 12), left: 52 };
+          const x = d3.scaleLinear().domain([0, 1]).range([m.left, width - m.right]);
+          const y = d3.scaleLinear().domain([mm.zero ? 0 : d3.min(sweep, (r) => r[`${mm.key}_lo`]), d3.max(sweep, (r) => r[`${mm.key}_hi`])]).nice(4).range([h - m.bottom, m.top]);
+          svg.append("g").attr("class", "ov-grid").selectAll("line").data(y.ticks(4)).join("line").attr("x1", m.left).attr("x2", width - m.right).attr("y1", y).attr("y2", y);
+          svg.append("g").attr("class", "ov-axis").attr("transform", `translate(0,${h - m.bottom})`).call(d3.axisBottom(x).ticks(width < 380 ? 5 : 10).tickSize(4).tickFormat(d3.format("~g")));
+          svg.append("g").attr("class", "ov-axis").attr("transform", `translate(${m.left},0)`).call(d3.axisLeft(y).ticks(4).tickSize(4)).call((a) => a.select(".domain").remove());
+          title.attr("x", (m.left + width - m.right) / 2).attr("y", h - 7);
+          if (y.domain()[0]) svg.append("text").attr("class", "ov-sweep-note").attr("x", m.left).attr("y", 12).text(`axis starts at ${d3.format(".2f")(y.domain()[0])}`);
+          svg.append("path").attr("class", "ov-sweep-band").attr("d", d3.area().x((r) => x(r.w)).y0((r) => y(r[`${mm.key}_lo`])).y1((r) => y(r[`${mm.key}_hi`]))(sweep));
+          svg.append("path").attr("class", "ov-sweep-line").attr("d", d3.line().x((r) => x(r.w)).y((r) => y(r[mm.key]))(sweep));
+          const end = (r) => (r === first ? 0 : r === last ? 1 : -1);
+          const g = svg.selectAll("g.ov-sweep-pt").data(sweep).join("g").attr("class", "ov-sweep-pt").attr("transform", (r) => `translate(${x(r.w)},${y(r[mm.key])})`);
+          g.append("circle").attr("class", "ov-hit").attr("r", 14);
+          g.append("circle").attr("class", (r) => (end(r) < 0 ? "ov-sweep-dot" : "ov-mark")).attr("r", (r) => (end(r) < 0 ? 3.5 : 5.5)).attr("fill", (r) => (end(r) < 0 ? null : SERIES[end(r)].fill));
+          // the two ends are the two rules of the rows above: same colours, and named, so colour is not the only cue
+          const up = mm.key === "min_sat";
+          svg.append("text").attr("class", "ov-sweep-end").attr("x", x(0) + 9).attr("y", y(first[mm.key]) + (up ? 16 : -10)).text(G.strategies[0].label);
+          svg.append("text").attr("class", "ov-sweep-end").attr("text-anchor", "end").attr("x", x(1) - 9).attr("y", y(last[mm.key]) + (up ? -12 : 20)).text(G.strategies[1].label);
+          hover(g, (r) => `<b>w = ${w1(r.w)}</b>${end(r) < 0 ? "" : `, ${G.strategies[end(r)].label}`}<br>Least satisfied member's satisfaction ${f3(r.min_sat)} [${f3(r.min_sat_lo)}, ${f3(r.min_sat_hi)}]<br>Member NDCG@10 ${f4(r.ndcg_mean)} [${f4(r.ndcg_mean_lo)}, ${f4(r.ndcg_mean_hi)}]<br>Change in NDCG@10 from Average ${sgn4(r.ndcg_mean_diff)} [${sgn4(r.ndcg_mean_diff_lo)}, ${sgn4(r.ndcg_mean_diff_hi)}]`);
+        });
+      }
+      const sweepTable = !G.blend ? "" : table(["Tastes", "w, weight on the least satisfied member", "Least satisfied member's satisfaction [95% interval]", "Change from w = 0 [95% interval]", "Member NDCG@10 [95% interval]", "Change from w = 0 [95% interval]", "Longest trip (km)"],
+        G.kinds.flatMap((kind) => G.blend.filter((r) => r.model === rq2.model && r.kind === kind).map((r) => [kind, d3.format(".1f")(r.w),
+          `${f3(r.min_sat)} [${f3(r.min_sat_lo)}, ${f3(r.min_sat_hi)}]`, `${d3.format("+.3f")(r.min_sat_diff)} [${d3.format("+.3f")(r.min_sat_diff_lo)}, ${d3.format("+.3f")(r.min_sat_diff_hi)}]`,
+          `${f4(r.ndcg_mean)} [${f4(r.ndcg_mean_lo)}, ${f4(r.ndcg_mean_hi)}]`, `${sgn4(r.ndcg_mean_diff)} [${sgn4(r.ndcg_mean_diff_lo)}, ${sgn4(r.ndcg_mean_diff_hi)}]`, f2(r.max_km)])));
       p.table.innerHTML = table(["Tastes", "Rule", "Least satisfied member's satisfaction", "Satisfaction gap (most minus least satisfied)", "Longest trip (km)", "Member NDCG@10", "Own list NDCG@10"],
         G.kinds.flatMap((kind) => G.strategies.map((s) => { const r = pick(kind, s.id); return [kind, s.label, f3(r.min_sat), f3(r.sat_gap), f2(r.max_km), f4(r.ndcg_mean), f4(r.own_ndcg_mean)]; }))) +
         table(["Tastes", "Rule, against Average", "Change in least satisfied member's satisfaction [95% interval]", "Change in member NDCG@10 [95% interval]", "Relative change in NDCG@10"],
           G.kinds.flatMap((kind) => G.strategies.slice(1).map((st) => { const x = dif(kind, st.id, "min_sat"), n = dif(kind, st.id, "ndcg_mean"), r = pick(kind, st.id), r0 = pick(kind, "average");
-            return [kind, st.label, `${d3.format("+.3f")(x.diff)} [${d3.format("+.3f")(x.lo)}, ${d3.format("+.3f")(x.hi)}]`, `${sgn4(n.diff)} [${sgn4(n.lo)}, ${sgn4(n.hi)}]`, d3.format("+.0%")(r.ndcg_mean / r0.ndcg_mean - 1)]; })));
+            return [kind, st.label, `${d3.format("+.3f")(x.diff)} [${d3.format("+.3f")(x.lo)}, ${d3.format("+.3f")(x.hi)}]`, `${sgn4(n.diff)} [${sgn4(n.lo)}, ${sgn4(n.hi)}]`, d3.format("+.0%")(r.ndcg_mean / r0.ndcg_mean - 1)]; }))) + sweepTable;
     },
   });
 
