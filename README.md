@@ -3,8 +3,9 @@
 SteerEats recommends New York City restaurants. It learns from Google Local reviews. The diner can steer the
 list (for example: closer places, more cuisine types, less popular places) and see what changed. There are
 two explanations. SHAP values explain the model score of a place. An exact Shapley split explains how many
-places each steering control moved a restaurant up or down the list. The diner app works for one person or
-for two people together. The Lab also compares group rules on simulated groups of three.
+places each steering control moved a restaurant up or down the list. Only the Lab shows the Shapley split.
+Eat Buddy shows the SHAP values. The diner app works for one person or for two people together. The Lab also
+compares group rules on simulated groups of three.
 
 - **Eat Buddy** (the diner app): https://fangyu-qu.github.io/SteerEats/
 - **Eat Buddy Lab** (results and explorer): https://fangyu-qu.github.io/SteerEats/lab.html
@@ -132,7 +133,8 @@ Save it as `data/raw/nyc_inspections_by_restaurant.csv`. The header must be:
 "camis","dba","boro","building","street","zipcode","phone","cuisine_description","latitude","longitude","last_inspection"
 ```
 
-This dataset changes over time, so a new copy will not be the same as ours (see [Notes and limits](#notes-and-limits)).
+This dataset changes over time, so a new copy will not be the same as ours. Our copy was fetched on October 31,
+2026.
 
 ### Folders the pipeline creates
 
@@ -200,8 +202,9 @@ python src/16_compare_protocols.py                  # outputs/MODEL_COMPARISON.m
 python src/23_calibration.py                        # (slow, ~3 min)
 ```
 
-The website and the Lab use the two-stage protocol (step 15): stage 1 finds about 200 candidates, and stage 2
-re-ranks them with logistic regression, LightGBM or LambdaRank.
+The website uses the two-stage protocol (step 15): stage 1 finds 200 candidates for each user, and stage 2
+re-ranks them. The Lab offers three rankers (logistic regression, LightGBM and LambdaRank). Eat Buddy uses
+LambdaRank only.
 
 ### C. Explanations and demo cases
 
@@ -322,27 +325,31 @@ also names the script that writes each data file, if you want to rebuild it. For
 the chart text larger for print. The numbers and marks are the same as on the site.
 
 Lab links below start with `https://fangyu-qu.github.io/SteerEats/lab.html`. The Lab reads its state from the
-part of the address after `#`. A short file name in the "Data file" column is in `web/public/data/`.
+part of the address after `#`, but only when the page loads. Open each address in a new tab, or reload the page
+after you paste it. A short file name in the "Data file" column is in `web/public/data/`.
 
 | Paper item | Where on the site and what to set | Data file | Script |
 |---|---|---|---|
-| Fig. 1 (teaser) | Lab, `#tab=explorer&case=demo_02&model=lmr&km=2&cui=6&sel=58` (`sel=58` selects Schnipper's). Three cards: the control panel, "How your top 10 changed" and "Where the list went". | `cases/demo_02.json`, `nyc_nta.geojson`, `nyc_boroughs.geojson`, `nta_index.json` | `src/19_export_cases.py` (the three map files have no script) |
+| Fig. 1 (teaser) | Lab, `#tab=explorer&case=demo_01&model=lmr&wh=0.75&km=2&pop=0.4&cui=8&boost=11&sel=162`. The address sets LambdaRank and all five controls: history weight 0.75 (`wh`), at most 2 km (`km`), at most the 40th popularity percentile (`pop`), at least 8 cuisine groups (`cui`) and a boost for the neighborhood Chinatown-Two Bridges (`boost=11`). `sel=162` selects Empanada Mama Lower East Side. Three cards: the control panel, "How your top 10 changed" and "Where the list went". | `cases/demo_01.json`, `nyc_nta.geojson`, `nyc_boroughs.geojson`, `nta_index.json` | `src/19_export_cases.py` (the three map files have no script) |
 | Table 1 (data funnel and time split) | Not on the site. | `outputs/data_audit/AUDIT.md`, `outputs/cleaning/CLEANING_LOG.md` | `src/10_data_audit.py`, `src/11_clean.py` |
 | Fig. 2 (pipeline) | A diagram, no data. | none | none |
-| Fig. 3 (two explanations) | Lab, same address as Fig. 1. Open row 1 in "Your top 10" and look at "Why the model recommends this place". | `cases/demo_02.json` | `src/19_export_cases.py`; the Shapley split is computed in the browser (`web/src/steer.js`) |
+| Fig. 3 (two explanations) | Lab, same address as Fig. 1. Left: click row 9 (Empanada Mama Lower East Side) in "Your top 10" to open it. It shows the Shapley split of the rank change (26 to 9). Right: the card "Why the model recommends this place". It shows the SHAP values of the model score. | `cases/demo_01.json` | `src/19_export_cases.py`; the Shapley split is computed in the browser (`web/src/steer.js`) |
 | Fig. 4 (Eat Buddy) | Eat Buddy, `https://fangyu-qu.github.io/SteerEats/#a=profile_06&b=profile_22&by=fair`. Left: the list. Right: "See why" for Dosa Delight, with "Its stars over time" and "What reviewers wrote" open. | `app/index.json`, `app/places.json`, `app/profile_06.json`, `app/profile_22.json`, `detail/demo_22.json`, `themes/demo_22.json` | `src/41_export_app.py`, `src/29_export_restaurant_detail.py`, `src/30_theme_summaries.py` |
 | Fig. 5 (rankers) | Lab, `#tab=overview`, first card "Which ranker finds the places people go next?" | `evaluation.json` | `src/24_export_evaluation.py` (reads `outputs/rankers_two_stage/test_intervals.csv` from `src/14_evaluate.py --protocol two_stage`) |
 | Fig. 6 (SHAP shares) | Lab, `#tab=analysis`, first card ("All three models rely most on popularity and recency"). Leave "Compare with selected user" off. | `model_lens.json` | `src/22_model_lens.py` (reads the output of `src/17_shap.py` and `src/39_lambdarank_shap.py`) |
 | Fig. 7 (trade-off) | Lab, `#tab=overview`, second card "How much relevance do closer recommendations cost?". This card always shows LambdaRank. | `tradeoff.json` | `src/25_export_tradeoff.py` (reads `outputs/rq1/joint_grid.csv` from `src/20_rq1_sweep.py`) |
 | Fig. 8 (groups) | Lab, `#tab=overview`, third card "Does protecting the least satisfied member reduce recommendation quality?", LambdaRank (the default). | `rq2.json` | `src/33_rq2_groups.py` |
 | Table 2 (matched outcomes) | Not on the site. Column "Kept" in `outputs/rq1/RQ1.md`. | `outputs/rq1/matched_targets.csv` | `src/20_rq1_sweep.py`, then `src/21_rq1_frontier.py` |
-| Sec. 6.7 (stage log vs Shapley split) | Not on the site. | `cases/demo_*.json` | `python3 -B scripts/rank_change_forms.py` (prints to the terminal) |
+| Sec. 6.7, "One case" | Lab, same address as Fig. 1. The chart "How your top 10 changed" shows the stage log (the controls in one fixed order). The opened row 9 in "Your top 10" shows the Shapley split. | `cases/demo_01.json` | `src/19_export_cases.py`; both are computed in the browser (`web/src/steer.js`) |
+| Sec. 6.7, "How often the two forms differ" | Not on the site. | `cases/demo_*.json` | `python3 -B scripts/rank_change_forms.py` (prints to the terminal) |
+| Sec. 6.7, "Same target, different weights" | Lab, `#tab=explorer&case=demo_03&model=lr&km=2` and `#tab=explorer&case=demo_03&model=lgbm&km=2`. Under "Distance" in the chart "How your top 10 changed", the weight is α 0.12 and α 0.44. | `cases/demo_03.json`, `outputs/case_studies/CASE_STUDIES.md` (section 3) | `src/19_export_cases.py`, `src/27_case_studies.py` |
 
 Notes:
 
 - In the Lab, `model` can be `lr` (logistic regression), `lgbm` (LightGBM) or `lmr` (LambdaRank).
 - A few counts in Table 1 are not saved in any output file: the raw business count (one line per business in
-  `meta-New_York.json.gz`), the users after cleaning, and the users and shares per split.
+  `meta-New_York.json.gz`), the users after cleaning, and the users and shares per split. The 8,025 evaluated
+  test users are in `outputs/rankers_two_stage/test_intervals.csv` (column `users`).
 - The map tiles come from OpenStreetMap, so the maps need an internet connection.
 
 ## Checks
@@ -449,48 +456,14 @@ subset; the row says so. Brackets are 95% bootstrap intervals (over users, or ov
 | NDCG@10 difference, LightGBM minus logistic regression | +0.0002 [-0.0015, +0.0020], Wilcoxon p = 0.97 (no clear difference) | same |
 | Stage-1 recall: share of a user's later-liked places that reach the 200 candidates | 0.3107 [0.3031, 0.3184] | same, and `outputs/retrievers/RETRIEVERS.md` |
 | NDCG@10 kept when mean distance is at most 2 km (2,000 users) | 86% / 87% / 87% (LR / LightGBM / LambdaRank) | `outputs/rq1/RQ1.md` |
-| Other-borough neighborhoods reachable by steering (2,000 users) | 32.9% / 40.7% / 40.3% (LR / LightGBM / LambdaRank) | `outputs/rq1/RQ1.md` |
-| Groups, least misery vs average (1,000 random groups of three, LambdaRank) | worst-off satisfaction +0.0484 [+0.0470, +0.0499]; member NDCG@10 -0.0095 [-0.0120, -0.0071] | `outputs/rq2/RQ2.md` |
-| Groups, mix of average and least misery, weight w on the lowest member (same random groups, LambdaRank) | worst-off satisfaction 0.539 / 0.566 / 0.587 and member NDCG@10 0.0175 / 0.0143 / 0.0080 at w = 0 / 0.4 / 1 | `outputs/rq2/RQ2.md` (section "Blend") |
+| Other-borough neighborhoods that the four controls can reach, without the neighborhood boost (2,000 users) | 32.9% / 40.7% / 40.3% (LR / LightGBM / LambdaRank) | `outputs/rq1/RQ1.md` (section "Steering cost") |
+| Groups, Least misery vs Average (1,000 random groups of three, LambdaRank) | lowest member satisfaction ("Worst-off satisfaction" in the file) +0.0484 [+0.0470, +0.0499]; member NDCG@10 -0.0095 [-0.0120, -0.0071] | `outputs/rq2/RQ2.md` |
+| Groups, blend of Average and Least misery, weight w on the lowest member (same random groups, LambdaRank) | lowest member satisfaction 0.539 / 0.566 / 0.587 and member NDCG@10 0.0175 / 0.0143 / 0.0080 at w = 0 / 0.4 / 1 | `outputs/rq2/RQ2.md` (section "Blend") |
 | Cold start, 3 / 5 / 10 liked places (LambdaRank, 5,071 users with at least 10 liked places) | keeps 62% / 72% / 87% of full-history NDCG@10 | `outputs/cold_start/COLD_START.md` |
 | One-sentence steering, 64 test sentences read fully right | language model 56 (88%), keyword rules 45 (70%) | `outputs/nl_steering/NL_EVAL.md` |
 
 More results are in `outputs/MODEL_COMPARISON.md` (seeds and the full-catalog protocol), `outputs/shap/`,
 `outputs/calibration/` and `outputs/llm_features/ABLATION.md`.
-
-## Notes and limits
-
-### Why a rebuild can give different numbers
-
-- **Saved language-model answers are not in git.** The theme summaries, the aspect features and the
-  one-sentence evaluation were built from saved model answers. To rebuild them, you must call the model
-  again, and new answers will not be exactly the same.
-- **The inspection data changes.** Our copy was fetched on October 31, 2026, and lists only restaurants
-  active in recent years. A newer copy changes the inspection matches, and these can change a restaurant's
-  cuisine group.
-- **Seeds.** Seeds 42, 1 and 2 move the two-stage numbers a little (see `outputs/MODEL_COMPARISON.md`).
-- **Package versions.** `requirements.txt` gives minimum versions. The versions used by the final rankers are
-  recorded in `outputs/rankers_two_stage/run_metadata.json`.
-- **October results.** The October 31 numbers used a different catalog and uncleaned data, so they are not
-  comparable with the final numbers.
-
-### Privacy of the published data
-
-- The website holds only the 24 demo cases, the 24 sample tastes built from them, and aggregate files. A demo
-  case has no user id and no list of past visits. Its home location is rounded to two decimals (about 1 km).
-  It does mark which of its 200 candidates the user liked later, for the evaluation views.
-- Per-user result files (`*_per_user.csv`) and `server/bundle/` are not in git.
-
-### Use of AI
-
-- The food stickers, the Tomato and Tofu avatars and the brand pictures in `web/public/illustrations/` are
-  AI-generated images (Magic Patterns). They are not photos of the restaurants.
-- The review themes in the place drawer were written by a language model (Claude Sonnet 5.5,
-  `src/30_theme_summaries.py`). The script checks that each quote appears in the review it cites.
-- The aspect features in the text-feature comparison were labeled by another language model (Claude Haiku 5.5,
-  `src/35_llm_aspects.py`). The optional server uses the same model to read one sentence.
-- In `outputs/03_match_audit_sample.csv`, the `claude_check` column is a first pass by an AI assistant, not a
-  manual check.
 
 ## Data citation
 
